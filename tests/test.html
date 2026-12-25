@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>归元阵 · 规则自测</title>
+<style>
+  body { font-family: Consolas, "Courier New", monospace; background: #101c1b; color: #d9e6dd; padding: 18px; line-height: 1.55; }
+  h1 { font-size: 18px; color: #e2bd77; margin-bottom: 10px; }
+  .pass { color: #8fd6a5; }
+  .fail { color: #ff8a7a; font-weight: 700; }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>归元阵 · 规则自测（引擎 / 关卡解法回放 / 机关规则 / 存档）</h1>
+<pre id="out">running…</pre>
+
+<script src="../js/config.js"></script>
+<script src="../js/levels.js"></script>
+<script src="../js/engine.js"></script>
+<script src="../js/storage.js"></script>
+<script src="../tools/solutions.js"></script>
+<script>
+(function () {
+  'use strict';
+  var lines = [], pass = 0, fail = 0;
+  function log(s) { lines.push(s); }
+  function ok(cond, name, extra) {
+    if (cond) { pass++; log('PASS  ' + name); }
+    else { fail++; log('FAIL  ' + name + (extra ? '  -> ' + extra : '')); }
+  }
+  function eq(a, b, name) { ok(a === b, name, 'got ' + JSON.stringify(a) + ', want ' + JSON.stringify(b)); }
+
+  var DIR = { U: 'up', D: 'down', L: 'left', R: 'right' };
+  function play(game, path) {
+    var events = [];
+    for (var i = 0; i < path.length; i++) {
+      var ev = game.move(DIR[path.charAt(i)]);
+      events.push(ev);
+      if (!ev || !ev.ok) return { ok: false, at: i, ev: ev, events: events };
+    }
+    return { ok: true, events: events };
+  }
+
+  /* ---------- 1. 回放全部关卡的最少步数解法 ---------- */
+  log('== 关卡回放 ==');
+  var levels = window.GY_LEVELS, sols = window.GY_SOLUTIONS;
+  eq(levels.length, 36, '共 36 关');
+  for (var li = 0; li < levels.length; li++) {
+    var data = levels[li];
+    var g = new GY.Game(data);
+    var sol = sols[data.id];
+    if (!sol) { ok(false, data.id + ' 有解法'); continue; }
+    var startCode = g.encode();
+    var r = play(g, sol);
+    ok(r.ok, data.id + ' ' + data.title + ' 解法可回放', r.ok ? '' : ('第 ' + (r.at + 1) + ' 步失败 ' + JSON.stringify(r.ev)));
+    ok(g.won, data.id + ' 回放后过关');
+    eq(g.steps, data.par, data.id + ' 步数等于 par');
+    eq(g.coveredCount(), g.level.targetList.length, data.id + ' 阵眼全部覆盖');
+    /* 撤销全部步骤应回到初始状态 */
+    var undoCount = 0;
+    while (g.undo()) undoCount++;
+    eq(undoCount, data.par, data.id + ' 可撤销步数');
+    eq(g.encode(), startCode, data.id + ' 全部撤销后回到初始状态');
+    eq(g.steps, 0, data.id + ' 撤销后步数归零');
+    ok(!g.won, data.id + ' 撤销后不再是过关状态');
+    /* 重来 */
+    play(g, sol);
+    g.reset();
+    eq(g.encode(), startCode, data.id + ' reset 回到初始状态');
+    ok(!g.won && g.steps === 0 && g.pushes === 0 && g.history.length === 0, data.id + ' reset 清空计数与历史');
+  }
+
+  /* ---------- 2. 机关规则 ---------- */
+  log('');
+  log('== 机关规则 ==');
+
+  /* 墨池：行者可过，灵石不可入 */
+  (function () {
+    var g = new GY.Game({ id: 't-water', map: ['#######', '#@$~. #', '#######'] });
+    var ev = g.move('right');
+    ok(ev && !ev.ok && ev.reason === 'stone', '墨池挡住灵石');
+    eq(g.player.c, 1, '被挡后行者不动');
+    var g2 = new GY.Game({ id: 't-water2', map: ['#######', '#@~ $.#', '#######'] });
+    var ev2 = g2.move('right');
+    ok(ev2 && ev2.ok, '行者可以走进墨池');
+    eq(g2.player.c, 2, '行者站在墨池格上');
+  })();
+
+  /* 流云道：顺箭头滑行，遇阻方停 */
+  (function () {
+    var g = new GY.Game({ id: 't-slide', map: ['#######', '#@$>>.#', '#######'] });
+    var ev = g.move('right');
+    ok(ev && ev.ok && ev.stone, '推石进入流云道');
+    eq(ev.stone.to.r + ',' + ev.stone.to.c, '1,5', '灵石滑到阵眼');
+    eq(ev.stone.path.length, 4, '滑行路径含 4 个格子');
+    ok(ev.won, '滑入阵眼即过关');
+    eq(ev.steps, 1, '一次推动只计一步');
+    eq(ev.pushes, 1, '计一次推动');
+    /* 被山岩挡住：停在流云道上 */
+    var g2 = new GY.Game({ id: 't-slide2', map: ['#######', '#@$>>#.', '#     #', '#######'] });
+    var ev2 = g2.move('right');
+    eq(ev2.stone.to.r + ',' + ev2.stone.to.c, '1,4', '流云道尽头是山岩时停在最后一格');
+    /* 被另一枚灵石挡住 */
+    var g3 = new GY.Game({ id: 't-slide3', map: ['########', '#@$>>$ #', '#     .#', '########'] });
+    var ev3 = g3.move('right');
+    eq(ev3.stone.to.r + ',' + ev3.stone.to.c, '1,4', '流云道被灵石挡住时停下');
+    /* 滑到流云道尽头后，再被横向推下阵眼 */
+    var g4 = new GY.Game({ id: 't-slide4', map: ['#######', '#     #', '# $>> #', '#@   .#', '#######'] });
+    var r4 = play(g4, 'URURRRD');
+    ok(r4.ok, '滑到尽头后再横向推下阵眼的解法可回放', r4.ok ? '' : JSON.stringify(r4.ev));
+    ok(g4.won, '灵石离开流云道后落在阵眼上过关');
+    eq(g4.steps, 7, '滑行段只计一次推动');
+    eq(g4.pushes, 2, '共推动两次');
+  })();
+
+  /* 传送阵：只渡行者 */
+  (function () {
+    var g = new GY.Game({ id: 't-portal', map: ['#######', '#@1 1.#', '#######'] });
+    var ev = g.move('right');
+    ok(ev && ev.ok && ev.teleport, '踏上传送阵触发传送');
+    eq(g.player.r + ',' + g.player.c, '1,4', '传送到同数字的另一座阵');
+    eq(ev.steps, 1, '传送只计一步');
+    var u = g.undo();
+    eq(g.player.r + ',' + g.player.c, '1,1', '撤销传送回到原位');
+    ok(u && !g.won, '撤销返回数据');
+    /* 灵石不可进入传送阵 */
+    var g2 = new GY.Game({ id: 't-portal2', map: ['#######', '#@$1 1#', '#######'] });
+    var ev2 = g2.move('right');
+    ok(ev2 && !ev2.ok && ev2.reason === 'stone', '灵石不可推入传送阵');
+    /* 传送落点不会二次传送 */
+    var g3 = new GY.Game({ id: 't-portal3', map: ['#######', '#@1 1 #', '#######'] });
+    g3.move('right');
+    eq(g3.player.r + ',' + g3.player.c, '1,4', '传送后停在落点阵上');
+    var ev3 = g3.move('right');
+    ok(ev3 && ev3.ok && !ev3.teleport, '离开落点阵不再触发传送');
+  })();
+
+  /* 机关枢与石门 */
+  (function () {
+    /* 石门关闭时挡路 */
+    var g = new GY.Game({ id: 't-gate', map: ['#######', '#@$g. #', '#     #', '#######'] });
+    var ev = g.move('right');
+    ok(ev && !ev.ok && ev.reason === 'stone', '石门关闭时灵石不可推入');
+    /* 行者绕到石门右侧再向左走：石门关闭挡住行者 */
+    var g1 = new GY.Game({ id: 't-gate1', map: ['#######', '#@ g .#', '#     #', '#######'] });
+    play(g1, 'DRRRU');    /* 人绕到 (1,4)，石门右侧 */
+    var ev6 = g1.move('left');
+    ok(ev6 && !ev6.ok && ev6.reason === 'gate', '石门关闭时挡住行者');
+
+    /* 压枢开门 → 推石过门 → 过关 */
+    var g2 = new GY.Game({ id: 't-gate2', map: ['########', '#@     #', '#p $ g.#', '#      #', '#  $   #', '#      #', '########'] });
+    ok(!g2.gateOpen(null), '初始石门关闭');
+    var path = 'RRRDLLDDDRUULURRR';
+    var rr = play(g2, path);
+    ok(rr.ok, '压枢开门解法可回放', rr.ok ? '' : JSON.stringify(rr.ev));
+    ok(g2.won, '压枢开门后推石过门过关');
+    eq(g2.steps, path.length, '步数正确');
+    /* 枢上灵石离开 → 石门关闭，不能把枢上灵石自己推过门 */
+    var g3 = new GY.Game({ id: 't-gate3', map: ['#########', '#@      #', '#  p$ g.#', '#       #', '#########'] });
+    play(g3, 'RRRRDL');   /* 石到 (2,3) 枢上，人在 (2,4) */
+    ok(g3.gateOpen(null), '灵石压住机关枢，石门开启');
+    play(g3, 'ULLD');     /* 人绕到 (2,2) */
+    var e1 = g3.move('right'); /* 石 (2,3)->(2,4)，人 (2,3)，石门关闭 */
+    ok(e1 && e1.ok && e1.gateChanged && !e1.gatesAfter, '灵石离开机关枢，石门关闭');
+    g3.move('right');          /* 石 (2,4)->(2,5)，人 (2,4) */
+    var e2 = g3.move('right'); /* 石 (2,5)->(2,6) 石门关闭，被挡 */
+    ok(e2 && !e2.ok && e2.reason === 'stone', '枢上灵石不能为自己推开石门');
+  })();
+
+  /* 过关判定：必须所有阵眼都被覆盖 */
+  (function () {
+    var g = new GY.Game({ id: 't-win', map: ['########', '#@$ . .#', '#  $   #', '########'] });
+    g.move('right'); g.move('right');   /* 第一枚石到 (1,4) 阵眼 */
+    ok(!g.won, '只覆盖一个阵眼时不算过关');
+    eq(g.coveredCount(), 1, 'coveredCount 统计正确');
+  })();
+
+  /* 撞墙 / 推不动 */
+  (function () {
+    var g = new GY.Game({ id: 't-bump', map: ['#####', '#@$ #', '#####'] });
+    var e1 = g.move('up');
+    ok(e1 && !e1.ok && e1.reason === 'wall', '撞山岩返回 wall');
+    g.move('right');
+    var e2 = g.move('right');
+    ok(e2 && !e2.ok && e2.reason === 'stone', '灵石被山岩挡住推不动');
+    eq(g.steps, 1, '失败的移动不计步数');
+    eq(g.history.length, 1, '失败的移动不进入历史');
+  })();
+
+  /* ---------- 2.5 归墟 ---------- */
+  log('');
+  log('== 归墟 ==');
+  (function () {
+    /* 推石入归墟：灵石消失、归墟填平、行者走到灵石原位 */
+    var g = new GY.Game({ id: 't-pit', map: ['#######', '#@$o .#', '#######'] });
+    ok(g.isPitOpen(1, 3), '归墟初始未填平');
+    var ev = g.move('right');
+    ok(ev && ev.ok && ev.stone && ev.stone.fell, '把灵石推入归墟');
+    ok(ev.pitFilled && ev.pitFilled.r === 1 && ev.pitFilled.c === 3, '事件报告填平的归墟位置');
+    ok(!g.stoneAt(1, 3) && g.stones[0].alive === false, '灵石消失');
+    ok(!g.isPitOpen(1, 3) && g.filled[1 * 7 + 3] === true, '归墟被填平');
+    eq(g.player.r + ',' + g.player.c, '1,2', '行者走到灵石原来的格子');
+    eq(ev.steps, 1, '推入归墟计一步');
+    eq(ev.pushes, 1, '推入归墟计一次推动');
+    ok(!ev.won, '尚未过关');
+    /* 填平后的归墟可以通行 */
+    var ev2 = g.move('right');
+    ok(ev2 && ev2.ok, '行者可以走上填平的归墟');
+    eq(g.player.r + ',' + g.player.c, '1,3', '行者站在填平的归墟上');
+    /* 撤销：灵石回来、归墟恢复未填平 */
+    g.undo(); g.undo();
+    ok(g.stones[0].alive && g.stones[0].r === 1 && g.stones[0].c === 2, '撤销后灵石回到原位');
+    ok(g.isPitOpen(1, 3) && !g.filled[1 * 7 + 3], '撤销后归墟恢复未填平');
+    eq(g.player.r + ',' + g.player.c, '1,1', '撤销后行者回到起点');
+    eq(g.steps, 0, '撤销后步数归零');
+    /* 未填平的归墟挡住行者 */
+    var g2 = new GY.Game({ id: 't-pit2', map: ['#######', '#@o   #', '#######'] });
+    var b = g2.move('right');
+    ok(b && !b.ok && b.reason === 'pit', '未填平的归墟挡住行者');
+    eq(g2.steps, 0, '被归墟挡住不计步');
+    /* 流云道滑入归墟 */
+    var g3 = new GY.Game({ id: 't-pit3', map: ['########', '#@$>o$.#', '########'] });
+    var e3 = g3.move('right');
+    ok(e3 && e3.ok && e3.stone.fell && e3.pitFilled, '灵石顺流云道滑入归墟');
+    ok(!g3.stoneAt(1, 2) && g3.filled[1 * 8 + 4] === true, '滑入归墟的灵石消失、归墟填平');
+    eq(e3.stone.path.length, 3, '滑入归墟的路径包含起点、流云道与归墟');
+    var e4 = g3.move('right');   /* 人 (1,2) -> (1,3) 流云道 */
+    var e5 = g3.move('right');   /* 人 (1,3) -> (1,4) 填平的归墟 */
+    var e6 = g3.move('right');   /* 推第二枚灵石 (1,5)->(1,6) 阵眼 */
+    ok(e6 && e6.ok && e6.won, '填平归墟后第二枚灵石推上阵眼过关');
+    /* 多余灵石可以牺牲，不影响过关 */
+    var g4 = new GY.Game({ id: 't-pit4', map: ['########', '#@$o$ .#', '########'] });
+    g4.move('right');            /* 第一枚填坑 */
+    g4.move('right'); g4.move('right'); g4.move('right'); /* 走到 (1,4)，把第二枚推到 (1,6) */
+    ok(g4.won, '牺牲一枚灵石填平归墟后仍可过关');
+  })();
+
+  /* ---------- 2.6 阴阳 ---------- */
+  log('');
+  log('== 阴阳 ==');
+  (function () {
+    /* 朱砂灵石 → 朱砂阵眼 */
+    var g = new GY.Game({ id: 't-color', map: ['#######', '#@r R #', '#######'] });
+    ok(!g.won, '初始未过关');
+    g.move('right'); g.move('right');
+    ok(g.won, '朱砂灵石推上朱砂阵眼过关');
+    /* 朱砂灵石 → 青玉阵眼：不算归位 */
+    var g2 = new GY.Game({ id: 't-color2', map: ['#######', '#@r B #', '#######'] });
+    g2.move('right'); g2.move('right');
+    ok(!g2.won, '朱砂灵石落在青玉阵眼上不算归位');
+    eq(g2.coveredCount(), 0, '颜色不匹配不计入归位');
+    /* 普通灵石 → 朱砂阵眼：不算归位 */
+    var g3 = new GY.Game({ id: 't-color3', map: ['#######', '#@$ R #', '#######'] });
+    g3.move('right'); g3.move('right');
+    ok(!g3.won, '普通灵石落在朱砂阵眼上不算归位');
+    /* 朱砂灵石 → 普通阵眼：可以 */
+    var g4 = new GY.Game({ id: 't-color4', map: ['#######', '#@r . #', '#######'] });
+    g4.move('right'); g4.move('right');
+    ok(g4.won, '普通阵眼不挑灵石（朱砂灵石也可归位）');
+    /* 两石两眼：只有各归其位才过关 */
+    var g6 = new GY.Game({ id: 't-color6', map: ['########', '#@r  R #', '#  b  B#', '########'] });
+    /* 红石 (1,2) 推到 (1,5) R；蓝石 (2,3) 推到 (2,6) B */
+    play(g6, 'RRR');
+    ok(g6.won === false, '只归位一枚时不过关');
+    eq(g6.coveredCount(), 1, '归位 1/2');
+    play(g6, 'LLDRRR');
+    ok(g6.won, '两色各归其位后过关');
+    eq(g6.coveredCount(), 2, '归位 2/2');
+    /* 撤销后颜色归位状态回退 */
+    g6.undo();
+    ok(!g6.won, '撤销后回到未过关状态');
+    eq(g6.coveredCount(), 1, '撤销后归位 1/2');
+  })();
+
+  /* ---------- 3. 存档 ---------- */
+  log('');
+  log('== 存档 ==');
+  (function () {
+    var S = GY.Storage;
+    S.data = { v: 2, cleared: {}, achievements: {}, settings: { sfx: true, music: true, trial: false }, lastLevel: '1-1', unlockAll: false };
+    ok(S.isUnlocked(0), '第一关默认解锁');
+    ok(!S.isUnlocked(1), '第二关默认未解锁');
+    var rec = S.recordWin('1-1', 3, 1, 5.2, 3);
+    eq(rec.rating, 3, '最少步数得三星');
+    ok(rec.firstClear && S.isUnlocked(1), '通关后解锁下一关');
+    var rec2 = S.recordWin('1-1', 5, 1, 4.1, 3);
+    eq(rec2.rating, 2, '步数稍多降为两星');
+    eq(rec2.bestSteps, 3, '保留最佳步数');
+    eq(rec2.bestRating, 3, '保留最佳评价');
+    ok(rec2.isBestTime && !rec2.isBestSteps && !rec2.firstClear, '最佳用时与最佳步数分别记录');
+    eq(GY.ratingFor(4, 3), 2, 'ratingFor: 4 步 / par 3 → 2 星');
+    eq(GY.ratingFor(5, 3), 2, 'ratingFor: 5 步 / par 3 → 2 星（par + max(2, 20%)）');
+    eq(GY.ratingFor(6, 3), 1, 'ratingFor: 6 步 / par 3 → 1 星');
+    eq(GY.ratingFor(9, 7), 2, 'ratingFor: 9 步 / par 7 → 2 星');
+    eq(GY.ratingFor(10, 7), 1, 'ratingFor: 10 步 / par 7 → 1 星（收紧后的两星线）');
+    eq(GY.ratingFor(56, 46), 2, 'ratingFor: 56 步 / par 46 → 2 星（46 + 20%）');
+    eq(GY.ratingFor(57, 46), 1, 'ratingFor: 57 步 / par 46 → 1 星');
+    /* 星印与成就 */
+    S.recordWin('1-2', 9, 2, 8, 7);
+    eq(S.totalStars(), 5, 'totalStars 按每关最佳评价累计（3 + 2）');
+    ok(S.unlockAchievement('first'), '首次解锁成就返回 true');
+    ok(!S.unlockAchievement('first'), '重复解锁返回 false');
+    ok(S.hasAchievement('first'), 'hasAchievement 正确');
+    eq(S.achievementCount(), 1, 'achievementCount 正确');
+    S.setSetting('trial', true);
+    ok(S.data.settings.trial === true, '天工试炼设置写入存档');
+    S.unlockAll();
+    ok(S.isUnlocked(35), '解锁全部后最后一关可进入');
+    S.resetProgress();
+    eq(S.clearedCount(), 0, '重置进度清空通关记录');
+    eq(S.achievementCount(), 0, '重置进度清空成就');
+    ok(!S.isUnlocked(1), '重置后恢复逐关解锁');
+    ok(S.data.settings.trial === true, '重置进度保留声音与试炼设置');
+  })();
+
+  log('');
+  log('==== 结果：通过 ' + pass + ' 项，失败 ' + fail + ' 项 ====');
+  var out = document.getElementById('out');
+  out.textContent = lines.join('\n');
+  out.setAttribute('data-pass', pass);
+  out.setAttribute('data-fail', fail);
+  document.title = fail ? ('FAIL ' + fail) : ('PASS ' + pass);
+})();
+</script>
+</body>
+</html>

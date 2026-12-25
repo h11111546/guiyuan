@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>归元阵 · 界面流程自测</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #0a1716; overflow: hidden; }
+  #frame { position: fixed; inset: 0; width: 100vw; height: 100vh; border: 0; display: block; }
+  #log { position: fixed; left: -9999px; top: 0; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<iframe id="frame" src="../index.html"></iframe>
+<pre id="log">running…</pre>
+<script>
+(function () {
+  'use strict';
+  var params = new URLSearchParams(location.search);
+  var scenario = params.get('scenario') || 'win';
+  var lines = [], pass = 0, fail = 0;
+  function log(s) { lines.push(s); }
+  function ok(cond, name, extra) {
+    if (cond) { pass++; log('PASS  ' + name); }
+    else { fail++; log('FAIL  ' + name + (extra ? '  -> ' + extra : '')); }
+  }
+  function eq(a, b, name) { ok(a === b, name, 'got ' + JSON.stringify(a) + ', want ' + JSON.stringify(b)); }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function finish() {
+    /* 无头截图环境不推进 CSS 动画：收尾时禁用动画，保证弹窗可见（仅测试页使用） */
+    try {
+      if (D && D.head && !D.getElementById('no-anim')) {
+        var st = D.createElement('style');
+        st.id = 'no-anim';
+        st.textContent = '*, *::before, *::after { animation: none !important; transition: none !important; }';
+        D.head.appendChild(st);
+      }
+    } catch (e) { /* ignore */ }
+    log('');
+    log('==== 结果：通过 ' + pass + ' 项，失败 ' + fail + ' 项 ====');
+    var out = document.getElementById('log');
+    out.textContent = lines.join('\n');
+    out.setAttribute('data-pass', pass);
+    out.setAttribute('data-fail', fail);
+    document.title = (fail ? 'FAIL ' : 'PASS ') + pass + '/' + (pass + fail) + ' [' + scenario + ']';
+  }
+
+  var frame = document.getElementById('frame');
+  var W, D, GY, app, doc;
+  /* 可选：把 iframe 固定成指定 CSS 尺寸，用于模拟手机视口（如 ?vw=390&vh=844） */
+  var vw = parseInt(params.get('vw') || '0', 10), vh = parseInt(params.get('vh') || '0', 10);
+  if (vw && vh) {
+    frame.style.position = 'absolute';
+    frame.style.left = '0';
+    frame.style.top = '0';
+    frame.style.width = vw + 'px';
+    frame.style.height = vh + 'px';
+    document.documentElement.style.background = '#000';
+    document.body.style.background = '#000';
+  }
+
+  function key(k) {
+    var e = new W.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+    doc.dispatchEvent(e);
+  }
+  function click(el) { el.click(); }
+  function byId(id) { return doc.getElementById(id); }
+  function isHidden(id) { return byId(id).hidden; }
+  function press(path, wait) {
+    wait = wait || 170;
+    var p = Promise.resolve();
+    for (var i = 0; i < path.length; i++) {
+      (function (ch) {
+        p = p.then(function () {
+          var map = { U: 'ArrowUp', D: 'ArrowDown', L: 'ArrowLeft', R: 'ArrowRight' };
+          key(map[ch]);
+          return sleep(wait);
+        });
+      })(path.charAt(i));
+    }
+    return p;
+  }
+  function loadLevel(id) {
+    var idx = -1;
+    for (var i = 0; i < GY.app.levels.length; i++) if (GY.app.levels[i].id === id) idx = i;
+    GY.app.loadLevel(idx);
+    return sleep(120);
+  }
+
+  frame.addEventListener('load', function () {
+    W = frame.contentWindow;
+    D = frame.contentDocument;
+    GY = W.GY;
+    app = GY.app;
+    doc = D;
+    if (!app) { ok(false, '应用已启动'); finish(); return; }
+    W.addEventListener('error', function (e) { log('IFRAME ERROR: ' + e.message + ' @ ' + (e.filename || '') + ':' + e.lineno); });
+    run().catch(function (e) { ok(false, '脚本异常', e && e.stack || String(e)); finish(); });
+  });
+
+  async function run() {
+    await sleep(250);
+    log('scenario: ' + scenario + '  viewport=' + W.innerWidth + 'x' + W.innerHeight + '  dpr=' + W.devicePixelRatio);
+    var S = GY.Storage;
+
+    if (scenario === 'win') {
+      eq(byId('lv-title').textContent, '初入山门', '初始关卡为 1-1');
+      eq(byId('hud-steps').textContent, '0', '初始步数为 0');
+      await press('RRU', 180);
+      await sleep(1100);
+      ok(!isHidden('modal-win'), '过关后弹出结算');
+      eq(byId('win-title').textContent, '初入山门', '结算标题');
+      eq(byId('win-steps').textContent, '3', '结算步数 3');
+      eq(byId('win-rating').textContent, '天工', '最少步数评价为天工');
+      eq(byId('win-stars').querySelectorAll('.on').length, 3, '三星');
+      eq(byId('win-next').textContent, '下一关 ›', '有下一关按钮');
+      ok(S.isCleared('1-1'), '存档记录 1-1 已通关');
+      eq(S.data.cleared['1-1'].bestSteps, 3, '存档最佳步数 3');
+      eq(byId('progress-text').textContent, '1 / 36', '进度 1 / 36');
+      ok(S.hasAchievement('first'), '解锁成就「初入山门」');
+      ok(S.hasAchievement('no_undo'), '不撤销不重来通关解锁「落子无悔」');
+      ok(!S.hasAchievement('hintless'), '低卷关卡不解锁「神机妙算」');
+      eq(byId('hud-goal').textContent, '1/1', 'HUD 归位 1/1');
+      /* 点击下一关 */
+      click(byId('win-next'));
+      await sleep(250);
+      ok(isHidden('modal-win'), '点击下一关后关闭结算');
+      eq(byId('lv-title').textContent, '两仪', '进入 1-2 两仪');
+      eq(byId('hud-steps').textContent, '0', '新关卡步数归零');
+      eq(byId('hud-par').textContent, '/ 7', '显示最少步数');
+      eq(byId('btn-prev').disabled, false, '上一关按钮可用');
+      eq(byId('btn-undo').disabled, true, '新关卡撤销按钮禁用');
+    }
+
+    else if (scenario === 'undo') {
+      await loadLevel('1-2');
+      await press('L', 180);
+      eq(byId('hud-steps').textContent, '1', '走一步后步数 1');
+      eq(byId('btn-undo').disabled, false, '撤销按钮可用');
+      var p1 = JSON.stringify(app.state.game.player);
+      key('z');
+      await sleep(300);
+      eq(byId('hud-steps').textContent, '0', '撤销后步数归零');
+      eq(JSON.stringify(app.state.game.player), '{"r":4,"c":3}', '撤销后行者回到原位');
+      ok(app.state.game.player.c === 3, '行者位置恢复');
+      eq(byId('btn-undo').disabled, true, '无可撤销时按钮禁用');
+      /* 推石后撤销：L 走到灵石下方，U 把灵石向上推上阵眼 */
+      await press('LU', 180);
+      eq(app.state.game.stones[0].r, 2, '灵石被向上推上阵眼');
+      eq(byId('hud-goal').textContent, '1/2', '归位 1/2');
+      key('z');
+      await sleep(300);
+      eq(app.state.game.stones[0].r, 3, '撤销后灵石回原位');
+      eq(byId('hud-goal').textContent, '0/2', '撤销后归位 0/2');
+      /* 重来 */
+      await press('LUR', 180);
+      key('r');
+      await sleep(250);
+      eq(byId('hud-steps').textContent, '0', '重来后步数归零');
+      eq(app.state.game.stones[0].r, 3, '重来后灵石复位');
+      eq(app.state.game.player.c, 3, '重来后行者复位');
+      /* 撞墙不计步 */
+      await press('D', 200);
+      eq(byId('hud-steps').textContent, '0', '撞墙不计步数');
+    }
+
+    else if (scenario === 'levels') {
+      await loadLevel('1-1');
+      await press('RRU', 180);
+      await sleep(1000);
+      click(byId('win-levels'));
+      await sleep(300);
+      ok(!isHidden('modal-levels'), '结算里可打开关卡一览');
+      ok(isHidden('modal-win'), '打开关卡一览时关闭结算');
+      var btns = byId('levels-body').querySelectorAll('.level-btn');
+      eq(btns.length, 36, '关卡一览共 36 关');
+      eq(byId('levels-body').querySelectorAll('.chapter-block').length, 9, '关卡一览共 9 卷');
+      eq(byId('levels-body').querySelectorAll('.level-btn.cleared').length, 1, '1 关已通关');
+      eq(byId('levels-body').querySelectorAll('.level-btn.locked').length, 34, '34 关未解锁');
+      ok(btns[1].className.indexOf('locked') < 0, '1-2 已解锁');
+      ok(btns[2].className.indexOf('locked') >= 0, '1-3 未解锁');
+      /* 点未解锁关卡 */
+      click(btns[2]);
+      await sleep(150);
+      ok(!isHidden('modal-levels'), '点未解锁关卡不关闭弹窗');
+      ok(byId('toast').classList.contains('show'), '点未解锁关卡给出提示');
+      /* 点已解锁关卡 */
+      click(btns[1]);
+      await sleep(300);
+      ok(isHidden('modal-levels'), '选择关卡后关闭弹窗');
+      eq(byId('lv-title').textContent, '两仪', '进入所选关卡 1-2');
+      /* 顶栏按钮打开关卡一览 */
+      click(byId('btn-levels'));
+      await sleep(200);
+      ok(!isHidden('modal-levels'), '顶栏按钮可打开关卡一览');
+      key('Escape');
+      await sleep(150);
+      ok(isHidden('modal-levels'), 'Esc 关闭弹窗');
+    }
+
+    else if (scenario === 'help') {
+      click(byId('btn-help'));
+      await sleep(250);
+      ok(!isHidden('modal-help'), '打开玩法说明');
+      eq(byId('help-mechs').querySelectorAll('.mech-item').length, 10, '说明含行者 + 9 种机关');
+      ok(byId('help-mechs').querySelectorAll('canvas').length === 10, '机关图标已绘制');
+      click(byId('modal-help').querySelector('.modal-close'));
+      await sleep(150);
+      ok(isHidden('modal-help'), '关闭玩法说明');
+    }
+
+    else if (scenario === 'settings') {
+      click(byId('btn-settings'));
+      await sleep(200);
+      ok(!isHidden('modal-settings'), '打开设置');
+      var sfx = byId('set-sfx');
+      sfx.checked = false;
+      sfx.dispatchEvent(new W.Event('change', { bubbles: true }));
+      eq(S.data.settings.sfx, false, '关闭音效写入存档');
+      sfx.checked = true;
+      sfx.dispatchEvent(new W.Event('change', { bubbles: true }));
+      eq(S.data.settings.sfx, true, '开启音效写入存档');
+      /* 天工试炼开关（设置里） */
+      var trialSw = byId('set-trial');
+      trialSw.checked = true;
+      trialSw.dispatchEvent(new W.Event('change', { bubbles: true }));
+      await sleep(120);
+      ok(S.data.settings.trial === true, '天工试炼写入存档');
+      ok(byId('btn-trial').classList.contains('on'), '关卡标题旁的试炼开关同步点亮');
+      ok(byId('chip-steps').classList.contains('trial'), '步数条显示试炼标记');
+      trialSw.checked = false;
+      trialSw.dispatchEvent(new W.Event('change', { bubbles: true }));
+      await sleep(120);
+      ok(S.data.settings.trial === false, '关闭天工试炼写入存档');
+      ok(!byId('btn-trial').classList.contains('on'), '试炼开关同步熄灭');
+      click(byId('btn-unlock-all'));
+      await sleep(150);
+      ok(S.data.unlockAll, '解锁全部关卡写入存档');
+      eq(byId('btn-unlock-all').disabled, true, '解锁按钮变为已解锁');
+      click(byId('modal-settings').querySelector('.modal-close'));
+      await sleep(150);
+      click(byId('btn-levels'));
+      await sleep(250);
+      eq(byId('levels-body').querySelectorAll('.level-btn.locked').length, 0, '解锁全部后没有锁定关卡');
+      click(byId('modal-levels').querySelector('.modal-close'));
+      await sleep(150);
+    }
+
+    else if (scenario === 'trial') {
+      /* 天工试炼：限步 + 不可撤销 + 成就 */
+      await loadLevel('1-2');   /* par 7 */
+      click(byId('btn-trial'));
+      await sleep(150);
+      ok(app.isTrial(), '点击标题旁开关开启天工试炼');
+      ok(byId('btn-trial').classList.contains('on'), '试炼开关点亮');
+      await press('L', 180);
+      eq(byId('hud-steps').textContent, '1', '试炼中走一步');
+      eq(byId('btn-undo').disabled, true, '试炼中撤销按钮禁用');
+      key('z');
+      await sleep(250);
+      eq(byId('hud-steps').textContent, '1', '试炼中按 Z 不能撤销');
+      eq(app.state.game.player.c, 2, '试炼中行者位置不因 Z 回退');
+      /* 走满 par 步仍未过关：下一步被拦下 */
+      await press('ULDRRR', 180);   /* 共 7 步：L U L D R R R -> 石到 (2,2) 但第二枚未归位 */
+      await sleep(300);
+      eq(byId('hud-steps').textContent, '7', '已走满 7 步');
+      ok(!app.state.game.won, '7 步尚未过关');
+      ok(byId('chip-steps').classList.contains('danger'), '步数用尽时步数条变红');
+      await press('U', 200);
+      eq(byId('hud-steps').textContent, '7', '步数用尽后不能再走');
+      ok(byId('toast').classList.contains('show'), '步数用尽给出提示');
+      /* 重来后按最少步数解法通关 */
+      key('r');
+      await sleep(300);
+      eq(byId('hud-steps').textContent, '0', '重来后步数归零');
+      ok(!byId('chip-steps').classList.contains('danger'), '重来后步数条恢复');
+      await press('LUDRRRU', 180);
+      await sleep(1200);
+      ok(!isHidden('modal-win'), '试炼模式通关弹出结算');
+      eq(byId('win-kicker').textContent, '试 炼 达 成', '结算标题显示试炼达成');
+      ok(byId('win-note').textContent.indexOf('天工试炼') >= 0, '结算备注提到天工试炼');
+      ok(S.hasAchievement('trial'), '解锁成就「天工试炼」');
+      ok(!S.hasAchievement('no_undo'), '重来后通关不解锁「落子无悔」');
+      eq(byId('win-rating').textContent, '天工', '试炼通关必为天工');
+    }
+
+    else if (scenario === 'pit') {
+      /* 7-1 舍石填壑：推石入归墟、撤销、再通关 */
+      await loadLevel('7-1');
+      ok(byId('legend').textContent.indexOf('归墟') >= 0, '图例显示归墟');
+      eq(byId('hud-goal').textContent, '0/1', '7-1 初始 0/1');
+      await press('LDDRULURRR', 170);   /* 第 10 步把灵石推入归墟 */
+      await sleep(350);
+      ok(!app.state.game.stones[0].alive, '灵石落入归墟后消失');
+      ok(app.state.game.filled[2 * 11 + 6] === true, '归墟被填平');
+      ok(S.hasAchievement('pit'), '解锁成就「舍石成桥」');
+      eq(byId('hud-steps').textContent, '10', '推入归墟计一步');
+      /* 撤销：灵石回来、归墟恢复 */
+      key('z');
+      await sleep(300);
+      ok(app.state.game.stones[0].alive, '撤销后灵石复活');
+      ok(!app.state.game.filled[2 * 11 + 6], '撤销后归墟恢复未填平');
+      eq(byId('hud-steps').textContent, '9', '撤销后步数回到 9');
+      /* 按最少步数解法通关 */
+      await loadLevel('7-1');
+      await press('LDDRULURRRDDDLUULURRRRURD', 170);
+      await sleep(1300);
+      ok(!isHidden('modal-win'), '7-1 通关弹出结算');
+      eq(byId('win-rating').textContent, '天工', '7-1 最少步数天工');
+      ok(S.hasAchievement('pit'), '通关后仍保有「舍石成桥」');
+    }
+
+    else if (scenario === 'color') {
+      /* 8-1 阴阳初分：颜色不匹配不算归位 */
+      await loadLevel('8-1');
+      ok(byId('legend').textContent.indexOf('阴阳') >= 0, '图例显示阴阳');
+      await press('ULU', 180);   /* 青玉灵石被推到朱砂阵眼上 */
+      await sleep(250);
+      eq(byId('hud-goal').textContent, '0/2', '青玉灵石在朱砂阵眼上不算归位');
+      await press('LURRRURRDDLLLDLU', 180);
+      await sleep(1300);
+      ok(!isHidden('modal-win'), '8-1 通关弹出结算');
+      eq(byId('win-rating').textContent, '天工', '8-1 天工');
+      ok(S.hasAchievement('color'), '解锁成就「阴阳调和」');
+    }
+
+    else if (scenario === 'ach') {
+      click(byId('btn-achievements'));
+      await sleep(300);
+      ok(!isHidden('modal-achievements'), '打开成就弹窗');
+      eq(byId('ach-list').querySelectorAll('.ach-item').length, 10, '共 10 项成就');
+      eq(byId('ach-list').querySelectorAll('.ach-item.locked').length, 10, '初始全部未达成');
+      eq(byId('ach-sub').textContent, '已达成 0 / 10 项。', '成就计数 0/10');
+      click(byId('modal-achievements').querySelector('.modal-close'));
+      await sleep(150);
+      ok(isHidden('modal-achievements'), '关闭成就弹窗');
+    }
+
+    else if (scenario === 'gate') {
+      await loadLevel('5-1');
+      await press('DDLDRDR', 170);
+      await sleep(500);
+      ok(app.state.game.gateOpen(null), '灵石压住机关枢，石门开启');
+      app.state.renderer._update(0.6);   /* 手动推进一帧，验证石门开合动画逻辑 */
+      ok(app.state.renderer.gateAnim[app.state.game.level.gateList[0]] > 0.9, '石门开启动画完成');
+      await press('UUULURRRRR', 170);
+      await sleep(450);
+      ok(app.state.game.won, '5-1 按解法过关');
+      await sleep(900);
+      ok(!isHidden('modal-win'), '5-1 结算弹出');
+      eq(byId('win-rating').textContent, '天工', '5-1 最少步数天工');
+    }
+
+    else if (scenario === 'portal') {
+      await loadLevel('4-1');
+      await press('DR', 220);
+      await sleep(350);
+      eq(app.state.game.player.r + ',' + app.state.game.player.c, '3,6', '踏上传送阵后遁到另一侧');
+      eq(byId('hud-steps').textContent, '2', '传送计一步');
+      await press('URURD', 200);
+      await sleep(400);
+      ok(app.state.game.won, '4-1 过关');
+      await sleep(900);
+      ok(!isHidden('modal-win'), '4-1 结算弹出');
+    }
+
+    else if (scenario === 'slide') {
+      await loadLevel('3-1');
+      await press('LDR', 170);
+      await sleep(700);
+      eq(app.state.game.stones[0].r + ',' + app.state.game.stones[0].c, '3,6', '灵石顺流云道滑到阵眼');
+      eq(byId('hud-goal').textContent, '1/2', '归位 1/2');
+      await press('LDR', 170);
+      await sleep(800);
+      ok(app.state.game.won, '3-1 过关');
+      await sleep(900);
+      ok(!isHidden('modal-win'), '3-1 结算弹出');
+      eq(byId('win-rating').textContent, '天工', '3-1 天工');
+    }
+
+    else if (scenario === 'hint') {
+      await loadLevel('2-1');
+      click(byId('btn-hint'));
+      await sleep(200);
+      ok(byId('hint-box').classList.contains('revealed'), '锦囊展开');
+      ok(byId('hint-text').textContent.indexOf('墨池') >= 0, '锦囊显示本关提示');
+      ok(byId('btn-hint').classList.contains('active'), '锦囊按钮高亮');
+    }
+
+    else if (scenario === 'mid') {
+      /* 3-3 走到一半：一枚灵石已归位，另一枚停在流云道 */
+      await loadLevel('3-3');
+      await press('LDRLDDRRR', 170);
+      await sleep(500);
+      eq(byId('hud-goal').textContent, '1/2', '3-3 中途归位 1/2');
+      eq(byId('hud-steps').textContent, '9', '3-3 中途步数 9');
+    }
+
+    else if (scenario === 'gateopen') {
+      await loadLevel('5-1');
+      await press('DDLDRDR', 170);
+      await sleep(600);
+      ok(app.state.game.gateOpen(null), '5-1 石门已开');
+      eq(byId('hud-goal').textContent, '0/1', '5-1 尚未归位');
+    }
+
+    else if (scenario === 'win2') {
+      /* 1-2 用非最少步数过关，检查两星评价 */
+      await loadLevel('1-2');
+      await press('LULDRRRRU', 170);
+      await sleep(1100);
+      ok(!isHidden('modal-win'), '1-2 结算弹出');
+      eq(byId('win-steps').textContent, '9', '1-2 用了 9 步');
+      eq(byId('win-rating').textContent, '巧匠', '9 步（par 7）得巧匠两星');
+      eq(byId('win-stars').querySelectorAll('.on').length, 2, '两星');
+    }
+
+    else if (scenario === 'mobile') {
+      /* 手机视口（配合 ?vw=390&vh=844）：布局、滑动、点按相邻格、方向键 */
+      eq(W.innerWidth, 390, '视口宽度 390');
+      ok(D.documentElement.scrollWidth <= W.innerWidth + 1, '页面没有横向溢出', 'scrollWidth=' + D.documentElement.scrollWidth);
+      var dpad = D.querySelector('.dpad');
+      eq(W.getComputedStyle(dpad).display, 'grid', '手机端显示方向键');
+      eq(W.getComputedStyle(D.querySelector('.tip-mobile')).display, 'inline', '手机端显示滑动提示');
+      var canvas = byId('board');
+      await loadLevel('1-2');
+      var rect = canvas.getBoundingClientRect();
+      ok(rect.width <= W.innerWidth, '棋盘不超出屏幕宽度', 'board=' + Math.round(rect.width) + ' vw=' + W.innerWidth);
+      ok(rect.height > 200, '棋盘高度合理', 'h=' + Math.round(rect.height));
+
+      function pe(type, x, y) {
+        var ev = new W.PointerEvent(type, { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, bubbles: true, cancelable: true, button: 0 });
+        canvas.dispatchEvent(ev);
+      }
+      var cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+      /* 向右滑动 */
+      pe('pointerdown', cx, cy);
+      pe('pointermove', cx + 40, cy + 4);
+      pe('pointerup', cx + 40, cy + 4);
+      await sleep(260);
+      eq(app.state.game.player.c, 4, '向右滑动使行者右移一格');
+      eq(byId('hud-steps').textContent, '1', '滑动后步数 1');
+      /* 轻点行者上方的格子 */
+      var R = app.state.renderer;
+      var upX = rect.left + (R.cssW / rect.width) * (R.pad + (app.state.game.player.c + 0.5) * R.tile);
+      var upY = rect.top + (R.cssH / rect.height) * (R.pad + (app.state.game.player.r - 0.5) * R.tile);
+      pe('pointerdown', upX, upY);
+      pe('pointerup', upX, upY);
+      await sleep(260);
+      eq(app.state.game.player.r, 3, '轻点上方相邻格使行者上移一格');
+      /* 方向键：左 */
+      var leftBtn = D.querySelector('.dpad-btn.left');
+      leftBtn.dispatchEvent(new W.PointerEvent('pointerdown', { pointerId: 9, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true, button: 0 }));
+      leftBtn.dispatchEvent(new W.PointerEvent('pointerup', { pointerId: 9, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true, button: 0 }));
+      await sleep(260);
+      eq(app.state.game.player.c, 3, '点方向键「左」使行者左移一格');
+      eq(byId('hud-steps').textContent, '3', '共走 3 步');
+      /* 轻点远处格子不应移动 */
+      pe('pointerdown', rect.left + 30, rect.top + 30);
+      pe('pointerup', rect.left + 30, rect.top + 30);
+      await sleep(200);
+      eq(byId('hud-steps').textContent, '3', '轻点远处格子不移动');
+    }
+
+    else if (scenario === 'shot-pit') {
+      await loadLevel('7-1');
+      await press('LDDRULURRR', 170);
+      await sleep(800);
+      ok(app.state.game.filled[2 * 11 + 6] === true, '7-1 归墟已填平');
+    }
+
+    else if (scenario === 'shot-color') {
+      await loadLevel('8-2');
+      await press('UULLULURRRR', 170);
+      await sleep(800);
+      eq(byId('hud-goal').textContent, '1/2', '8-2 中途归位 1/2');
+    }
+
+    else if (scenario === 'shot-trial') {
+      await loadLevel('1-2');
+      click(byId('btn-trial'));
+      await sleep(150);
+      await press('LULDRRR', 180);
+      await sleep(600);
+      ok(app.isTrial(), '试炼已开启');
+    }
+
+    else if (scenario === 'shot-ach') {
+      await loadLevel('1-1');
+      await press('RRU', 180);
+      await sleep(1100);
+      click(byId('win-levels'));
+      await sleep(250);
+      click(byId('modal-levels').querySelector('.modal-close'));
+      await sleep(200);
+      click(byId('btn-achievements'));
+      await sleep(400);
+      ok(!isHidden('modal-achievements'), '成就弹窗已显示');
+    }
+
+    else if (scenario === 'shot-level') {
+      var lvId = params.get('lv') || '1-1';
+      await loadLevel(lvId);
+      var path = params.get('path') || '';
+      if (path) { await press(path, 170); await sleep(800); }
+      ok(true, 'loaded ' + lvId);
+    }
+
+    else if (scenario === 'shot-win') {
+      await press('RRU', 180);
+      await sleep(1200);
+      ok(!isHidden('modal-win'), '结算弹窗已显示');
+    }
+
+    else if (scenario === 'shot-levels') {
+      await loadLevel('1-1');
+      await press('RRU', 180);
+      await sleep(1100);
+      click(byId('win-next'));
+      await sleep(250);
+      await press('LUDRRRU', 180);
+      await sleep(1100);
+      click(byId('win-next'));
+      await sleep(250);
+      await press('LURRRDRUU', 180);
+      await sleep(1100);
+      click(byId('win-levels'));
+      await sleep(400);
+      ok(!isHidden('modal-levels'), '关卡一览已显示');
+    }
+
+    else if (scenario === 'shot-help') {
+      click(byId('btn-help'));
+      await sleep(500);
+      ok(!isHidden('modal-help'), '玩法说明已显示');
+    }
+
+    else if (scenario === 'shot-settings') {
+      click(byId('btn-settings'));
+      await sleep(500);
+      ok(!isHidden('modal-settings'), '设置已显示');
+    }
+
+    else if (scenario === 'shot-mid') {
+      await loadLevel('3-3');
+      await press('LDRLDDRRR', 170);
+      await sleep(900);
+      ok(!isHidden('modal-win') === false, '3-3 中途未过关');
+    }
+
+    else if (scenario === 'shot-gateopen') {
+      await loadLevel('5-1');
+      await press('DDLDRDR', 170);
+      await sleep(900);
+      app.state.renderer._update(0.6);   /* 无头环境不跑 rAF，手动推进石门动画 */
+      ok(app.state.game.gateOpen(null), '5-1 石门已开');
+    }
+
+    else if (scenario === 'shot-portal') {
+      await loadLevel('4-4');
+      await press('ULLLLDDDD', 170);
+      await sleep(700);
+      ok(true, '4-4 中途');
+    }
+
+    else if (scenario === 'debug') {
+      await loadLevel('1-2');
+      function dump(tag) {
+        log(tag + ': steps=' + app.state.game.steps + ' animating=' + app.state.animating + ' player=' + JSON.stringify(app.state.game.player) + ' hud=' + byId('hud-steps').textContent + ' modal=' + GY.UI.openId + ' queue=' + JSON.stringify(app.state.queue));
+      }
+      dump('before');
+      key('ArrowLeft');
+      dump('after key sync');
+      await sleep(300);
+      dump('after 300ms');
+      key('z');
+      await sleep(300);
+      dump('after z');
+    }
+
+    else {
+      ok(false, '未知场景 ' + scenario);
+    }
+    finish();
+  }
+})();
+</script>
+</body>
+</html>

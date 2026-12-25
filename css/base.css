@@ -1,0 +1,143 @@
+/* ============================================================
+ * 归元阵 · 基础样式（变量、重置、背景山水、排版、动画）
+ * ============================================================ */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg0: #081413;
+  --bg1: #0f2321;
+  --panel: rgba(16, 36, 33, 0.82);
+  --panel-line: rgba(226, 189, 119, 0.2);
+  --panel-line-strong: rgba(226, 189, 119, 0.5);
+  --ivory: #f4ecdb;
+  --muted: #a9b9ae;
+  --faint: #7f9388;
+  --gold: #e2bd77;
+  --gold-strong: #f6dca4;
+  --gold-deep: #a97c3a;
+  --cinnabar: #c8503c;
+  --cinnabar-light: #e37a62;
+  --jade: #5fa391;
+  --jade-deep: #2c5a50;
+  --paper: #f4ead6;
+  --paper-2: #eadcc0;
+  --ink: #241f1a;
+  --ink-soft: #6b5d4d;
+  --paper-line: rgba(90, 66, 40, 0.16);
+  --radius: 18px;
+  --font-kai: "STKaiti", "KaiTi", "Kaiti SC", "Noto Serif SC", "Songti SC", "SimSun", serif;
+  --font-body: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Hiragino Sans GB", system-ui, sans-serif;
+  --font-num: Georgia, "Times New Roman", "Songti SC", serif;
+  --shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  background: #0a1716;
+}
+
+body {
+  font-family: var(--font-body);
+  color: var(--ivory);
+  background-color: #0a1716;
+  background-image:
+    radial-gradient(1100px 600px at 12% -8%, rgba(95, 163, 145, 0.16), transparent 60%),
+    radial-gradient(900px 520px at 100% 0%, rgba(226, 189, 119, 0.1), transparent 55%),
+    linear-gradient(180deg, #0a1817 0%, #0e211f 45%, #0a1716 100%);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overflow-x: hidden;
+  line-height: 1.5;
+}
+
+body.modal-open { overflow: hidden; }
+
+button { font-family: inherit; color: inherit; background: none; border: none; }
+button:focus-visible, input:focus-visible + i { outline: 2px solid var(--gold); outline-offset: 2px; }
+b, strong { font-weight: 700; }
+.hidden { display: none !important; }
+
+/* ---------- 背景山水 ---------- */
+.scene {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.scene-sun {
+  position: absolute;
+  top: clamp(30px, 7vh, 90px);
+  right: clamp(24px, 9vw, 150px);
+  width: clamp(84px, 11vw, 150px);
+  height: clamp(84px, 11vw, 150px);
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 34%, #e98a6c, #c8503c 58%, #9c3526);
+  box-shadow: 0 0 70px 18px rgba(200, 80, 60, 0.28), 0 0 160px 50px rgba(200, 80, 60, 0.12);
+  opacity: 0.9;
+}
+.scene-mountains {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: min(52vh, 520px);
+  display: block;
+}
+.scene-mist {
+  position: absolute;
+  height: 120px;
+  width: 70vw;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(180, 220, 210, 0.09), transparent 68%);
+  filter: blur(6px);
+  animation: mistDrift 26s ease-in-out infinite alternate;
+}
+.scene-mist.m1 { left: -10vw; bottom: 16vh; }
+.scene-mist.m2 { right: -16vw; bottom: 28vh; animation-duration: 34s; animation-direction: alternate-reverse; }
+
+/* ---------- 动画 ---------- */
+@keyframes mistDrift {
+  from { transform: translateX(-4vw); }
+  to { transform: translateX(6vw); }
+}
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes panelIn {
+  from { opacity: 0; transform: translateY(18px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes sealIn {
+  0% { opacity: 0; transform: rotate(-24deg) scale(2.1); }
+  60% { opacity: 1; transform: rotate(-4deg) scale(0.94); }
+  100% { opacity: 1; transform: rotate(-6deg) scale(1); }
+}
+@keyframes starPop {
+  0% { opacity: 0; transform: scale(0.2) rotate(-40deg); }
+  70% { opacity: 1; transform: scale(1.25) rotate(6deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0); }
+}
+@keyframes chipBump {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+@keyframes toastIn {
+  from { opacity: 0; transform: translate(-50%, 16px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
